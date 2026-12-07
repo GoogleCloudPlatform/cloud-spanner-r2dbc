@@ -21,6 +21,7 @@ import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.CR
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.DRIVER_NAME;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.GOOGLE_CREDENTIALS;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.INSTANCE;
+import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.OAUTH_TOKEN;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.OPTIMIZER_VERSION;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.PROJECT;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.READONLY;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.spanner.r2dbc.v2.SpannerClientLibraryConnectionFactory;
 import com.google.protobuf.Value;
@@ -52,6 +54,7 @@ import io.r2dbc.spi.Closeable;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.Option;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -313,6 +316,74 @@ class SpannerConnectionFactoryProviderTest {
         this.spannerConnectionFactoryProvider.createConfiguration(options);
 
     assertEquals(false, config.isAutocommit());
+  }
+
+  @Test
+  void oauthTokenIsRedactedInToString() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(OAUTH_TOKEN, "secret-token")
+        .build();
+
+    assertThat(options.toString()).doesNotContain("secret-token").contains("oauthToken=REDACTED");
+  }
+
+  @Test
+  void oauthTokenFromUrlIsRedactedInToString() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.parse(
+        "r2dbc:cloudspanner://host:443/projects/p/instances/i/databases/d?oauthToken=secret-token");
+
+    assertThat(options.toString()).doesNotContain("secret-token").contains("oauthToken=REDACTED");
+  }
+
+  @Test
+  void googleCredentialsAreRedactedInToString() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(GOOGLE_CREDENTIALS, GoogleCredentials.create(new AccessToken("secret-token", null)))
+        .build();
+
+    assertThat(options.toString())
+        .doesNotContain("secret-token")
+        .contains("google_credentials=REDACTED");
+  }
+
+  @Test
+  void urlIsRedactedInToString() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(URL, "r2dbc:cloudspanner://host:443/projects/p/instances/i/databases/d"
+            + "?oauthToken=secret-token")
+        .build();
+
+    assertThat(options.toString()).doesNotContain("secret-token").contains("url=REDACTED");
+  }
+
+  @Test
+  void oauthTokenIsNotIncludedInNoDriverFoundError() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, "not-spanner")
+        .option(OAUTH_TOKEN, "secret-token")
+        .build();
+
+    assertThatThrownBy(() -> ConnectionFactories.get(options))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Unable to create a ConnectionFactory")
+        .hasMessageNotContaining("secret-token");
+  }
+
+  @Test
+  void oauthTokenSetByOptionNameIsUsed() {
+    when(this.mockCredentialsHelper.getOauthCredentials(anyString()))
+        .thenReturn(this.mockCredentials);
+
+    this.spannerConnectionFactoryProvider.createConfiguration(ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(DATABASE, "projects/p/instances/i/databases/d")
+        .option(Option.valueOf("oauthToken"), "secret-token")
+        .build());
+
+    verify(this.mockCredentialsHelper).getOauthCredentials("secret-token");
   }
 
 

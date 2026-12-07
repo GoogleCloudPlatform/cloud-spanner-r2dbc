@@ -59,7 +59,7 @@ public class SpannerConnectionFactoryProvider implements ConnectionFactoryProvid
   /**
    * Option name for specifying the Cloud Spanner R2DBC URL.
    */
-  public static final Option<String> URL = Option.valueOf("url");
+  public static final Option<String> URL = Option.sensitiveValueOf("url");
 
   // TODO: GH-292
   public static final Option<String> OPTIMIZER_VERSION =
@@ -68,7 +68,7 @@ public class SpannerConnectionFactoryProvider implements ConnectionFactoryProvid
    * Option specifying the already-instantiated credentials object.
    */
   public static final Option<OAuth2Credentials> GOOGLE_CREDENTIALS =
-      Option.valueOf("google_credentials");
+      Option.sensitiveValueOf("google_credentials");
 
   public static final Option<Boolean> AUTOCOMMIT = Option.valueOf(AUTOCOMMIT_PROPERTY_NAME);
 
@@ -85,7 +85,7 @@ public class SpannerConnectionFactoryProvider implements ConnectionFactoryProvid
   public static final Option<Boolean> USE_PLAIN_TEXT = Option.valueOf("usePlainText");
 
   /** OAuth token to use for authentication. */
-  public static final Option<String> OAUTH_TOKEN = Option.valueOf("oauthToken");
+  public static final Option<String> OAUTH_TOKEN = Option.sensitiveValueOf("oauthToken");
 
   private static final Option[] SECURITY_OPTIONS =
       new Option[] { OAUTH_TOKEN, CREDENTIALS, GOOGLE_CREDENTIALS};
