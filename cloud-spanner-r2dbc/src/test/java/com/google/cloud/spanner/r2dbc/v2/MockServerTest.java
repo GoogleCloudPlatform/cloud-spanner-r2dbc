@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.OAuth2Credentials;
 import com.google.cloud.NoCredentials;
 import com.google.cloud.spanner.AbortedException;
 import com.google.cloud.spanner.MockSpannerServiceImpl;
@@ -112,16 +114,43 @@ public class MockServerTest {
   }
 
   ConnectionFactory createConnectionFactory() {
-    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+    return ConnectionFactories.get(optionsBuilder()
+        .option(SpannerConnectionFactoryProvider.GOOGLE_CREDENTIALS, NoCredentials.getInstance())
+        .build());
+  }
+
+  ConnectionFactoryOptions.Builder optionsBuilder() {
+    return ConnectionFactoryOptions.builder()
         .option(DRIVER, "cloudspanner")
         .option(SpannerConnectionFactoryProvider.PROJECT, "p")
         .option(SpannerConnectionFactoryProvider.INSTANCE, "i")
         .option(ConnectionFactoryOptions.DATABASE, "d")
         .option(ConnectionFactoryOptions.HOST, "localhost")
         .option(ConnectionFactoryOptions.PORT, server.getPort())
-        .option(SpannerConnectionFactoryProvider.GOOGLE_CREDENTIALS, NoCredentials.getInstance())
-        .option(SpannerConnectionFactoryProvider.USE_PLAIN_TEXT, true).build();
-    return ConnectionFactories.get(options);
+        .option(SpannerConnectionFactoryProvider.USE_PLAIN_TEXT, true);
+  }
+
+  @Test
+  void testQueryWithGoogleCredentials() {
+    ConnectionFactoryOptions options = optionsBuilder()
+        .option(SpannerConnectionFactoryProvider.GOOGLE_CREDENTIALS,
+            OAuth2Credentials.create(new AccessToken("secret-token", null)))
+        .build();
+
+    assertTrue(options.toString().contains("google_credentials=REDACTED"));
+    assertFalse(options.toString().contains("secret-token"));
+
+    ConnectionFactory connectionFactory = ConnectionFactories.get(options);
+    Connection connection = Mono.from(connectionFactory.create()).block();
+    List<String> results = Flux.from(connection.createStatement("SELECT 1 AS C").execute())
+        .flatMap(spannerResult -> spannerResult.map(this::describeRow))
+        .collectList().block();
+    Mono.from(connection.close()).block();
+    Mono.from(((Closeable) connectionFactory).close()).block();
+
+    assertNotNull(results);
+    assertEquals(1, results.size());
+    assertEquals("{\n" + "\t\"C\": 1,\n" + "}", results.get(0));
   }
 
   @Test
