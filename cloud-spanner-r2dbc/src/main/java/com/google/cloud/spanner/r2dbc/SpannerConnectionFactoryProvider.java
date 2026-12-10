@@ -66,9 +66,13 @@ public class SpannerConnectionFactoryProvider implements ConnectionFactoryProvid
       Option.valueOf("optimizerVersion");
   /**
    * Option specifying the already-instantiated credentials object.
+   *
+   * <p>This option is sensitive, so {@link ConnectionFactoryOptions#toString()} shows its value
+   * as {@code REDACTED}. This only takes effect when this class is loaded before an option with
+   * the same name is created elsewhere, for example by parsing a connection URL.
    */
   public static final Option<OAuth2Credentials> GOOGLE_CREDENTIALS =
-      Option.valueOf("google_credentials");
+      Option.sensitiveValueOf("google_credentials");
 
   public static final Option<Boolean> AUTOCOMMIT = Option.valueOf(AUTOCOMMIT_PROPERTY_NAME);
 
@@ -76,7 +80,8 @@ public class SpannerConnectionFactoryProvider implements ConnectionFactoryProvid
 
   /**
    * Option specifying the location of the GCP credentials file. Same as GOOGLE_CREDENTIALS,
-   * but consistent with the JDBC driver option.
+   * but consistent with the JDBC driver option. This option holds only a file path, so it is not
+   * marked as sensitive.
    */
   public static final Option<String> CREDENTIALS = Option.valueOf("credentials");
 
@@ -84,8 +89,16 @@ public class SpannerConnectionFactoryProvider implements ConnectionFactoryProvid
   /** Plain-text option used to connect to the emulator. */
   public static final Option<Boolean> USE_PLAIN_TEXT = Option.valueOf("usePlainText");
 
-  /** OAuth token to use for authentication. */
-  public static final Option<String> OAUTH_TOKEN = Option.valueOf("oauthToken");
+  /**
+   * OAuth token to use for authentication.
+   *
+   * <p>This option is sensitive, so {@link ConnectionFactoryOptions#toString()} shows its value
+   * as {@code REDACTED}. This only takes effect when this class is loaded before an option with
+   * the same name is created elsewhere. A connection URL is parsed before the driver is loaded, so
+   * an {@code oauthToken} passed in a URL is not redacted in that case. Set this option
+   * programmatically with this constant instead.
+   */
+  public static final Option<String> OAUTH_TOKEN = Option.sensitiveValueOf("oauthToken");
 
   private static final Option[] SECURITY_OPTIONS =
       new Option[] { OAUTH_TOKEN, CREDENTIALS, GOOGLE_CREDENTIALS};

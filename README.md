@@ -91,8 +91,8 @@ Mono.from(((Closeable) connectionFactory).close()).subscribe();
 
 The driver allows the following options for authentication:
 
-* a `String` property `credentials` containing the local file location of the JSON credentials file.
-* a `String` OAuth token provided as `oauthToken`.
+* a `String` property `credentials` containing the local file location of the JSON credentials file. This option holds only a file path, so it is not marked as sensitive.
+* a `String` OAuth token provided as `oauthToken`. We recommend setting it programmatically with `SpannerConnectionFactoryProvider.OAUTH_TOKEN` rather than in the connection URL (see the note below).
 * a `Credentials` object provided as `google_credentials`. This will only work with programmatically constructed `ConnectionFactoryOptions`.
     Example:
 
@@ -111,6 +111,21 @@ The driver allows the following options for authentication:
 
 In the absence of explicit authentication options, Application Default Credentials will be automatically inferred from the environment in which the application is running, unless the connection is in plain-text, indicating the use of Cloud Spanner emulator.
 For more information, see the [Google Cloud Platform Authentication documentation](https://cloud.google.com/docs/authentication/production#automatically)
+
+`oauthToken` and `google_credentials` are marked as sensitive, so `ConnectionFactoryOptions.toString()` shows their values as `REDACTED`.
+R2DBC keeps one option instance per name for the whole JVM, and the first one created decides whether the option is sensitive.
+A connection URL is parsed before the driver is loaded, so an `oauthToken` passed in a URL is not redacted if the driver was not loaded yet.
+To make sure the token is redacted, set it programmatically with the `SpannerConnectionFactoryProvider` constants:
+
+```java
+import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.OAUTH_TOKEN;
+
+ConnectionFactoryOptions options =
+    ConnectionFactoryOptions.builder()
+        .option(OAUTH_TOKEN, token)
+        .option(..) // Other options here
+        .build();
+```
 
 
 #### Using Google Cloud SDK
@@ -145,7 +160,7 @@ Object-typed options can only be passed in programmatically.
 |Property name            |Type                              |Allowed in URL connection |Default |Comments|
 |-------------------------|-------|--------------------------|--------|--------|
 |`credentials`            |String |Yes                       |null    |The location of the credentials file to use for this connection
-|`oauthToken`             |String |Yes                       |null    |A valid pre-existing OAuth token to use for authentication
+|`oauthToken`             |String |Yes                       |null    |A valid pre-existing OAuth token to use for authentication. Setting it programmatically is recommended, see [Authentication](#authentication)
 |`google_credentials`     |com.google.auth.oauth2.OAuth2Credentials|No|null|A pre-authenticated authentication object that can only be supplied with programmatic connection options
 |`usePlainText`           |boolean|Yes                       |false   |Turns off SSL and credentials use (only valid when using Cloud Spanner emulator)
 |`optimizerVersion`       |String |Yes                       |null    |Determines version of Cloud Spanner https://cloud.google.com/spanner/docs/query-optimizer/query-optimizer-versions[optimizer] to use in queries

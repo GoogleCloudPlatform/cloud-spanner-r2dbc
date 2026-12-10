@@ -21,6 +21,7 @@ import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.CR
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.DRIVER_NAME;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.GOOGLE_CREDENTIALS;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.INSTANCE;
+import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.OAUTH_TOKEN;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.OPTIMIZER_VERSION;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.PROJECT;
 import static com.google.cloud.spanner.r2dbc.SpannerConnectionFactoryProvider.READONLY;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.spanner.r2dbc.v2.SpannerClientLibraryConnectionFactory;
 import com.google.protobuf.Value;
@@ -52,6 +54,12 @@ import io.r2dbc.spi.Closeable;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.Option;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -315,6 +323,191 @@ class SpannerConnectionFactoryProviderTest {
     assertEquals(false, config.isAutocommit());
   }
 
+  @Test
+  void oauthTokenIsRedactedInToString() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(OAUTH_TOKEN, "secret-token")
+        .build();
+
+    assertThat(options.toString()).doesNotContain("secret-token").contains("oauthToken=REDACTED");
+  }
+
+  @Test
+  void oauthTokenFromUrlIsRedactedWhenDriverIsAlreadyLoaded() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.parse(
+        "r2dbc:cloudspanner://host:443/projects/p/instances/i/databases/d?oauthToken=secret-token");
+
+    assertThat(options.toString()).doesNotContain("secret-token").contains("oauthToken=REDACTED");
+  }
+
+  @Test
+  void googleCredentialsAreRedactedInToString() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(GOOGLE_CREDENTIALS, GoogleCredentials.create(new AccessToken("secret-token", null)))
+        .build();
+
+    assertThat(options.toString())
+        .doesNotContain("secret-token")
+        .contains("google_credentials=REDACTED");
+  }
+
+  @Test
+  void nonSensitiveOptionsAreNotRedacted() {
+    String url = "r2dbc:cloudspanner://host:443/projects/p/instances/i/databases/d";
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(PROJECT, "project-id")
+        .option(INSTANCE, "instance-id")
+        .option(DATABASE, "database-id")
+        .option(CREDENTIALS, "/path/to/key.json")
+        .option(URL, url)
+        .build();
+
+    assertThat(options.toString())
+        .contains("project=project-id")
+        .contains("instance=instance-id")
+        .contains("database=database-id")
+        .contains("credentials=/path/to/key.json")
+        .contains("url=" + url)
+        .doesNotContain("REDACTED");
+  }
+
+  @Test
+  void sensitiveOptionsAreRedactedInBuilderAndMutatedOptions() {
+    ConnectionFactoryOptions.Builder builder = ConnectionFactoryOptions.builder()
+        .option(DRIVER, DRIVER_NAME)
+        .option(OAUTH_TOKEN, "secret-token")
+        .option(GOOGLE_CREDENTIALS,
+            GoogleCredentials.create(new AccessToken("secret-access-token", null)));
+    ConnectionFactoryOptions mutated = builder.build().mutate().build();
+
+    assertThat(builder.toString())
+        .doesNotContain("secret-token")
+        .doesNotContain("secret-access-token")
+        .contains("oauthToken=REDACTED")
+        .contains("google_credentials=REDACTED");
+    assertThat(mutated.toString())
+        .doesNotContain("secret-token")
+        .doesNotContain("secret-access-token")
+        .contains("oauthToken=REDACTED")
+        .contains("google_credentials=REDACTED");
+  }
+
+  @Test
+  void credentialsAreRedactedInNoDriverFoundError() {
+    ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+        .option(DRIVER, "not-spanner")
+        .option(OAUTH_TOKEN, "secret-token")
+        .option(GOOGLE_CREDENTIALS,
+            GoogleCredentials.create(new AccessToken("secret-access-token", null)))
+        .build();
+
+    assertThatThrownBy(() -> ConnectionFactories.get(options))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Unable to create a ConnectionFactory")
+        .hasMessageContaining("oauthToken=REDACTED")
+        .hasMessageContaining("google_credentials=REDACTED")
+        .hasMessageNotContaining("secret-token")
+        .hasMessageNotContaining("secret-access-token");
+  }
+
+  @Test
+  void oauthTokenSetByOptionNameIsUsed() {
+    when(this.mockCredentialsHelper.getOauthCredentials(anyString()))
+        .thenReturn(this.mockCredentials);
+
+    SpannerConnectionConfiguration config = this.spannerConnectionFactoryProvider
+        .createConfiguration(ConnectionFactoryOptions.builder()
+            .option(DRIVER, DRIVER_NAME)
+            .option(DATABASE, "projects/p/instances/i/databases/d")
+            .option(Option.valueOf("oauthToken"), "secret-token")
+            .build());
+
+    verify(this.mockCredentialsHelper).getOauthCredentials("secret-token");
+    assertEquals(this.mockCredentials, config.getCredentials());
+  }
+
+  @Test
+  void googleCredentialsSetByOptionNameAreUsed() {
+    SpannerConnectionConfiguration config = this.spannerConnectionFactoryProvider
+        .createConfiguration(ConnectionFactoryOptions.builder()
+            .option(DRIVER, DRIVER_NAME)
+            .option(DATABASE, "projects/p/instances/i/databases/d")
+            .option(Option.valueOf("google_credentials"), this.mockCredentials)
+            .build());
+
+    assertEquals(this.mockCredentials, config.getCredentials());
+    verifyNoInteractions(this.mockCredentialsHelper);
+  }
+
+  @Test
+  void programmaticCredentialsAreRedactedInFreshJvm() throws Exception {
+    String output = runInFreshJvm("programmatic");
+
+    assertThat(output)
+        .doesNotContain("secret-token")
+        .doesNotContain("secret-access-token")
+        .contains("oauthToken=REDACTED")
+        .contains("google_credentials=REDACTED")
+        .contains("Unable to create a ConnectionFactory");
+  }
+
+  @Test
+  void oauthTokenFromUrlParsedBeforeDriverIsLoadedIsNotRedactedInFreshJvm() throws Exception {
+    String output = runInFreshJvm("parseUrlBeforeDriverLoad");
+
+    assertThat(output).contains("oauthToken=secret-token");
+  }
+
+  private static String runInFreshJvm(String mode) throws Exception {
+    String javaBinary = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+    Process process = new ProcessBuilder(javaBinary, "-cp", System.getProperty("java.class.path"),
+        FreshJvmRunner.class.getName(), mode)
+        .redirectErrorStream(true)
+        .start();
+    StringBuilder output = new StringBuilder();
+    try (BufferedReader reader = new BufferedReader(
+        new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+      String line;
+      while ((line = reader.readLine()) != null) {
+        output.append(line).append('\n');
+      }
+    }
+    if (!process.waitFor(30, TimeUnit.SECONDS)) {
+      process.destroyForcibly();
+      throw new AssertionError("Child JVM timed out");
+    }
+    assertEquals(0, process.exitValue(), "Child JVM failed:\n" + output);
+    return output.toString();
+  }
+
+  /** Entry point for {@link #runInFreshJvm}, so each run starts with an empty option pool. */
+  public static class FreshJvmRunner {
+
+    /** Prints connection options for the given mode. */
+    public static void main(String[] args) {
+      if ("programmatic".equals(args[0])) {
+        ConnectionFactoryOptions options = ConnectionFactoryOptions.builder()
+            .option(DRIVER, "not-spanner")
+            .option(OAUTH_TOKEN, "secret-token")
+            .option(GOOGLE_CREDENTIALS,
+                GoogleCredentials.create(new AccessToken("secret-access-token", null)))
+            .build();
+        System.out.println(options);
+        try {
+          ConnectionFactories.get(options);
+        } catch (IllegalStateException e) {
+          System.out.println(e.getMessage());
+        }
+      } else if ("parseUrlBeforeDriverLoad".equals(args[0])) {
+        System.out.println(ConnectionFactoryOptions.parse(
+            "r2dbc:cloudspanner://host:443/projects/p/instances/i/databases/d"
+                + "?oauthToken=secret-token"));
+      }
+    }
+  }
 
   private PartialResultSet makeBook(String odyssey) {
     return PartialResultSet.newBuilder()
